@@ -1,328 +1,385 @@
-<<<<<<< HEAD
-import unittest
-from logic import PegSolitaireLogic, BoardType
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+from typing import List, Optional
 
-class TestPegSolitaireLogic(unittest.TestCase):
-    """
-    Unit test suite for PegSolitaireLogic class.
-    Tests core requirements outlined in Sprint 2:
-    - User Story 1: Choose board size and type
-    - User Story 2: Start a new game with chosen size/type
-    - User Story 3: Making a valid or invalid move
-    - User Story 4: Checking game over status and score calculation
-    """
+from logic import AutomatedPegSolitaire, BasePegSolitaire, Coord, ManualPegSolitaire
 
-    # -------------------------------------------------------------
-    # User Story 1 & 2: Board Selection & Initialization Tests
-    # -------------------------------------------------------------
-    def test_english_7x7_board_initialization(self):
-        """Test English 7x7 board layout: corner bounds, initial peg count, and center hole."""
-        print("\n--- Running Test: English 7x7 Board Initialization ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.ENGLISH)
-        
-        # English 7x7 removes 2x2 corners -> 33 playable cells total
-        playable_cells = [(r, c) for r in range(7) for c in range(7) if game.grid[r][c] != -1]
-        print(f"[INFO] Playable cells count: {len(playable_cells)} (Expected: 33)")
-        self.assertEqual(len(playable_cells), 33)
-        
-        # Center cell (3,3) must be empty (0)
-        print(f"[INFO] Center cell (3, 3) state: {game.grid[3][3]} (Expected: 0)")
-        self.assertEqual(game.grid[3][3], 0)
-        
-        # Total starting pegs should be 32
-        _, total_pegs, _ = game.calculate_score()
-        print(f"[INFO] Starting peg count: {total_pegs} (Expected: 32)")
-        self.assertEqual(total_pegs, 32)
-        print("[SUCCESS] English 7x7 initialization passed.")
 
-    def test_european_7x7_board_initialization(self):
-        """Test European 7x7 board layout includes inner corner holes."""
-        print("\n--- Running Test: European 7x7 Board Initialization ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.EUROPEAN)
-        
-        # European 7x7 adds back 4 inner corner positions -> 37 playable cells total
-        playable_cells = [(r, c) for r in range(7) for c in range(7) if game.grid[r][c] != -1]
-        print(f"[INFO] Playable cells count: {len(playable_cells)} (Expected: 37)")
-        self.assertEqual(len(playable_cells), 37)
-        
-        # Verify specific European inner corner cell is valid and filled with a peg
-        print(f"[INFO] European inner corner cell (1, 1) state: {game.grid[1][1]} (Expected: 1)")
-        self.assertEqual(game.grid[1][1], 1)
-        self.assertEqual(game.grid[3][3], 0)
-        print("[SUCCESS] European 7x7 initialization passed.")
+class PegSolitaireUI:
+    """Tkinter graphical interface separated from Peg Solitaire game logic."""
 
-    def test_invalid_board_parameters(self):
-        """Test exception raising on invalid size or board type selection."""
-        print("\n--- Running Test: Invalid Board Parameters ---")
-        print("[INFO] Attempting to create 5x5 board...")
-        with self.assertRaises(ValueError):
-            PegSolitaireLogic(size=5, board_type=BoardType.ENGLISH)
-        print("[INFO] Caught expected ValueError for size=5.")
-            
-        print("[INFO] Attempting to create Hexagon board...")
-        with self.assertRaises(ValueError):
-            PegSolitaireLogic(size=7, board_type="Hexagon")
-        print("[INFO] Caught expected ValueError for Hexagon type.")
-        print("[SUCCESS] Invalid board parameter checks passed.")
+    CELL_SIZE = 54
+    PADDING = 24
 
-    # -------------------------------------------------------------
-    # User Story 3: Move Execution Tests
-    # -------------------------------------------------------------
-    def test_valid_move_execution(self):
-        """Test executing a valid jump move (removing skipped peg and placing at destination)."""
-        print("\n--- Running Test: Valid Move Execution ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.ENGLISH)
-        
-        # Valid initial move: jump from (5,3) over (4,3) to empty center (3,3)
-        start_pos = (5, 3)
-        end_pos = (3, 3)
-        
-        valid_destinations = game.get_valid_moves(start_pos)
-        print(f"[INFO] Valid destinations from {start_pos}: {valid_destinations}")
-        self.assertIn(end_pos, valid_destinations)
-        
-        print(f"[INFO] Executing move: {start_pos} -> {end_pos}")
-        success = game.make_move(start_pos, end_pos)
-        self.assertTrue(success)
-        
-        # Check board status post-move
-        print(f"[INFO] Post-move status -> Start (5, 3): {game.grid[5][3]} (Expected: 0), Jumped (4, 3): {game.grid[4][3]} (Expected: 0), Target (3, 3): {game.grid[3][3]} (Expected: 1)")
-        self.assertEqual(game.grid[5][3], 0)  # Start square now empty
-        self.assertEqual(game.grid[4][3], 0)  # Jumped peg removed
-        self.assertEqual(game.grid[3][3], 1)  # Target square now has peg
-        print("[SUCCESS] Valid move execution passed.")
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title("Peg Solitaire - Sprint 4")
 
-    def test_invalid_move_execution(self):
-        """Test that invalid jumps are rejected and leave board unchanged."""
-        print("\n--- Running Test: Invalid Move Execution ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.ENGLISH)
-        
-        # Attempt illegal diagonal move or jump over empty space
-        print("[INFO] Executing illegal move: (2, 2) -> (3, 3)")
-        success = game.make_move((2, 2), (3, 3))
-        self.assertFalse(success)
-        print("[INFO] Move correctly rejected.")
-        
-        # Attempt jump to an occupied cell
-        print("[INFO] Executing jump to occupied cell: (0, 2) -> (2, 2)")
-        success = game.make_move((0, 2), (2, 2))
-        self.assertFalse(success)
-        print("[INFO] Move correctly rejected.")
-        print("[SUCCESS] Invalid move execution checks passed.")
+        self.size_var = tk.IntVar(value=7)
+        self.type_var = tk.StringVar(value="English")
+        self.mode_var = tk.StringVar(value="Manual")
+        self.record_var = tk.BooleanVar(value=True)
 
-    # -------------------------------------------------------------
-    # User Story 4: Game Over & Scoring Tests
-    # -------------------------------------------------------------
-    def test_has_any_valid_moves(self):
-        """Test detection of playable state vs stuck board state."""
-        print("\n--- Running Test: Game Active / Game Over Detection ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.ENGLISH)
-        
-        # New game should have valid moves
-        has_moves = game.has_any_valid_moves()
-        print(f"[INFO] New game has valid moves: {has_moves} (Expected: True)")
-        self.assertTrue(has_moves)
-        
-        # Clear all pegs to simulate no valid moves
-        for r in range(7):
-            for c in range(7):
-                if game.grid[r][c] == 1:
-                    game.grid[r][c] = 0
-                    
-        has_moves = game.has_any_valid_moves()
-        print(f"[INFO] Empty board has valid moves: {has_moves} (Expected: False)")
-        self.assertFalse(has_moves)
-        print("[SUCCESS] Game over detection passed.")
+        self.game: BasePegSolitaire = ManualPegSolitaire(size=7, board_type="English", record_enabled=True)
+        self.selected_peg: Optional[Coord] = None
+        self.auto_running: bool = False
+        self.auto_paused: bool = False
+        self.auto_job_id: Optional[str] = None
+        self.game_recorded_for_session: bool = False
 
-    def test_scoring_and_win_condition(self):
-        """Test score calculation for non-win and win scenarios."""
-        print("\n--- Running Test: Scoring and Win Condition ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.ENGLISH)
-        
-        # Initial score check (32 pegs, center empty -> score -32)
-        score, pegs_left, won = game.calculate_score()
-        print(f"[INFO] Initial Game -> Score: {score}, Pegs Left: {pegs_left}, Won: {won}")
-        self.assertEqual(score, -32)
-        self.assertEqual(pegs_left, 32)
-        self.assertFalse(won)
-        
-        # Clear board except for 1 peg in the center (Win state)
-        for r in range(7):
-            for c in range(7):
-                if game.grid[r][c] != -1:
-                    game.grid[r][c] = 0
-        game.grid[3][3] = 1
-        
-        score, pegs_left, won = game.calculate_score()
-        print(f"[INFO] Winning Game -> Score: {score}, Pegs Left: {pegs_left}, Won: {won}")
-        self.assertEqual(score, 0)
-        self.assertEqual(pegs_left, 1)
-        self.assertTrue(won)
-        print("[SUCCESS] Scoring and win condition passed.")
+        # Replay state
+        self.replay_active: bool = False
+        self.replay_board: List[List[int]] = []
+        self.replay_events: List[dict] = []
+        self.replay_index: int = 0
+        self.replay_job_id: Optional[str] = None
 
-if __name__ == '__main__':
-=======
-import unittest
-from logic import PegSolitaireLogic, BoardType
+        self._build_ui()
+        self.start_new_game()
 
-class TestPegSolitaireLogic(unittest.TestCase):
-    """
-    Unit test suite for PegSolitaireLogic class.
-    Tests core requirements outlined in Sprint 2:
-    - User Story 1: Choose board size and type
-    - User Story 2: Start a new game with chosen size/type
-    - User Story 3: Making a valid or invalid move
-    - User Story 4: Checking game over status and score calculation
-    """
+    def _build_ui(self) -> None:
+        main_frame = ttk.Frame(self.root, padding=12)
+        main_frame.pack(fill=tk.BOTH, expand=True)
 
-    # -------------------------------------------------------------
-    # User Story 1 & 2: Board Selection & Initialization Tests
-    # -------------------------------------------------------------
-    def test_english_7x7_board_initialization(self):
-        """Test English 7x7 board layout: corner bounds, initial peg count, and center hole."""
-        print("\n--- Running Test: English 7x7 Board Initialization ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.ENGLISH)
-        
-        # English 7x7 removes 2x2 corners -> 33 playable cells total
-        playable_cells = [(r, c) for r in range(7) for c in range(7) if game.grid[r][c] != -1]
-        print(f"[INFO] Playable cells count: {len(playable_cells)} (Expected: 33)")
-        self.assertEqual(len(playable_cells), 33)
-        
-        # Center cell (3,3) must be empty (0)
-        print(f"[INFO] Center cell (3, 3) state: {game.grid[3][3]} (Expected: 0)")
-        self.assertEqual(game.grid[3][3], 0)
-        
-        # Total starting pegs should be 32
-        _, total_pegs, _ = game.calculate_score()
-        print(f"[INFO] Starting peg count: {total_pegs} (Expected: 32)")
-        self.assertEqual(total_pegs, 32)
-        print("[SUCCESS] English 7x7 initialization passed.")
+        left_panel = ttk.Frame(main_frame)
+        left_panel.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 12))
 
-    def test_european_7x7_board_initialization(self):
-        """Test European 7x7 board layout includes inner corner holes."""
-        print("\n--- Running Test: European 7x7 Board Initialization ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.EUROPEAN)
-        
-        # European 7x7 adds back 4 inner corner positions -> 37 playable cells total
-        playable_cells = [(r, c) for r in range(7) for c in range(7) if game.grid[r][c] != -1]
-        print(f"[INFO] Playable cells count: {len(playable_cells)} (Expected: 37)")
-        self.assertEqual(len(playable_cells), 37)
-        
-        # Verify specific European inner corner cell is valid and filled with a peg
-        print(f"[INFO] European inner corner cell (1, 1) state: {game.grid[1][1]} (Expected: 1)")
-        self.assertEqual(game.grid[1][1], 1)
-        self.assertEqual(game.grid[3][3], 0)
-        print("[SUCCESS] European 7x7 initialization passed.")
+        right_panel = ttk.Frame(main_frame)
+        right_panel.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
 
-    def test_invalid_board_parameters(self):
-        """Test exception raising on invalid size or board type selection."""
-        print("\n--- Running Test: Invalid Board Parameters ---")
-        print("[INFO] Attempting to create 5x5 board...")
-        with self.assertRaises(ValueError):
-            PegSolitaireLogic(size=5, board_type=BoardType.ENGLISH)
-        print("[INFO] Caught expected ValueError for size=5.")
-            
-        print("[INFO] Attempting to create Hexagon board...")
-        with self.assertRaises(ValueError):
-            PegSolitaireLogic(size=7, board_type="Hexagon")
-        print("[INFO] Caught expected ValueError for Hexagon type.")
-        print("[SUCCESS] Invalid board parameter checks passed.")
+        # Board Size
+        size_box = ttk.LabelFrame(left_panel, text="Board Size", padding=8)
+        size_box.pack(fill=tk.X, pady=(0, 8))
+        for sz in (7, 9):
+            ttk.Radiobutton(size_box, text=f"{sz} x {sz}", variable=self.size_var, value=sz).pack(anchor=tk.W)
 
-    # -------------------------------------------------------------
-    # User Story 3: Move Execution Tests
-    # -------------------------------------------------------------
-    def test_valid_move_execution(self):
-        """Test executing a valid jump move (removing skipped peg and placing at destination)."""
-        print("\n--- Running Test: Valid Move Execution ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.ENGLISH)
-        
-        # Valid initial move: jump from (5,3) over (4,3) to empty center (3,3)
-        start_pos = (5, 3)
-        end_pos = (3, 3)
-        
-        valid_destinations = game.get_valid_moves(start_pos)
-        print(f"[INFO] Valid destinations from {start_pos}: {valid_destinations}")
-        self.assertIn(end_pos, valid_destinations)
-        
-        print(f"[INFO] Executing move: {start_pos} -> {end_pos}")
-        success = game.make_move(start_pos, end_pos)
-        self.assertTrue(success)
-        
-        # Check board status post-move
-        print(f"[INFO] Post-move status -> Start (5, 3): {game.grid[5][3]} (Expected: 0), Jumped (4, 3): {game.grid[4][3]} (Expected: 0), Target (3, 3): {game.grid[3][3]} (Expected: 1)")
-        self.assertEqual(game.grid[5][3], 0)  # Start square now empty
-        self.assertEqual(game.grid[4][3], 0)  # Jumped peg removed
-        self.assertEqual(game.grid[3][3], 1)  # Target square now has peg
-        print("[SUCCESS] Valid move execution passed.")
+        # Board Type
+        type_box = ttk.LabelFrame(left_panel, text="Board Type", padding=8)
+        type_box.pack(fill=tk.X, pady=(0, 8))
+        for btype in ("English", "European"):
+            ttk.Radiobutton(type_box, text=btype, variable=self.type_var, value=btype).pack(anchor=tk.W)
 
-    def test_invalid_move_execution(self):
-        """Test that invalid jumps are rejected and leave board unchanged."""
-        print("\n--- Running Test: Invalid Move Execution ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.ENGLISH)
-        
-        # Attempt illegal diagonal move or jump over empty space
-        print("[INFO] Executing illegal move: (2, 2) -> (3, 3)")
-        success = game.make_move((2, 2), (3, 3))
-        self.assertFalse(success)
-        print("[INFO] Move correctly rejected.")
-        
-        # Attempt jump to an occupied cell
-        print("[INFO] Executing jump to occupied cell: (0, 2) -> (2, 2)")
-        success = game.make_move((0, 2), (2, 2))
-        self.assertFalse(success)
-        print("[INFO] Move correctly rejected.")
-        print("[SUCCESS] Invalid move execution checks passed.")
+        # Game Mode
+        mode_box = ttk.LabelFrame(left_panel, text="Game Mode", padding=8)
+        mode_box.pack(fill=tk.X, pady=(0, 8))
+        for mode in ("Manual", "Automated"):
+            ttk.Radiobutton(mode_box, text=mode, variable=self.mode_var, value=mode).pack(anchor=tk.W)
 
-    # -------------------------------------------------------------
-    # User Story 4: Game Over & Scoring Tests
-    # -------------------------------------------------------------
-    def test_has_any_valid_moves(self):
-        """Test detection of playable state vs stuck board state."""
-        print("\n--- Running Test: Game Active / Game Over Detection ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.ENGLISH)
-        
-        # New game should have valid moves
-        has_moves = game.has_any_valid_moves()
-        print(f"[INFO] New game has valid moves: {has_moves} (Expected: True)")
-        self.assertTrue(has_moves)
-        
-        # Clear all pegs to simulate no valid moves
-        for r in range(7):
-            for c in range(7):
-                if game.grid[r][c] == 1:
-                    game.grid[r][c] = 0
-                    
-        has_moves = game.has_any_valid_moves()
-        print(f"[INFO] Empty board has valid moves: {has_moves} (Expected: False)")
-        self.assertFalse(has_moves)
-        print("[SUCCESS] Game over detection passed.")
+        # Record Toggle & Action Buttons
+        actions_box = ttk.LabelFrame(left_panel, text="Controls", padding=8)
+        actions_box.pack(fill=tk.X, pady=(0, 8))
 
-    def test_scoring_and_win_condition(self):
-        """Test score calculation for non-win and win scenarios."""
-        print("\n--- Running Test: Scoring and Win Condition ---")
-        game = PegSolitaireLogic(size=7, board_type=BoardType.ENGLISH)
-        
-        # Initial score check (32 pegs, center empty -> score -32)
-        score, pegs_left, won = game.calculate_score()
-        print(f"[INFO] Initial Game -> Score: {score}, Pegs Left: {pegs_left}, Won: {won}")
-        self.assertEqual(score, -32)
-        self.assertEqual(pegs_left, 32)
-        self.assertFalse(won)
-        
-        # Clear board except for 1 peg in the center (Win state)
-        for r in range(7):
-            for c in range(7):
-                if game.grid[r][c] != -1:
-                    game.grid[r][c] = 0
-        game.grid[3][3] = 1
-        
-        score, pegs_left, won = game.calculate_score()
-        print(f"[INFO] Winning Game -> Score: {score}, Pegs Left: {pegs_left}, Won: {won}")
-        self.assertEqual(score, 0)
-        self.assertEqual(pegs_left, 1)
-        self.assertTrue(won)
-        print("[SUCCESS] Scoring and win condition passed.")
+        ttk.Checkbutton(actions_box, text="Record game", variable=self.record_var).pack(anchor=tk.W, pady=(0, 6))
+        ttk.Button(actions_box, text="New Game", command=self.start_new_game).pack(fill=tk.X, pady=2)
 
-if __name__ == '__main__':
->>>>>>> ab88ea8a43291343d7da347c2625f3fb9310e983
-    unittest.main()
+        self.randomize_btn = ttk.Button(actions_box, text="Randomize", command=self.randomize_current_board)
+        self.randomize_btn.pack(fill=tk.X, pady=2)
+
+        self.pause_btn = ttk.Button(actions_box, text="Pause Auto", command=self.toggle_pause_auto, state=tk.DISABLED)
+        self.pause_btn.pack(fill=tk.X, pady=2)
+
+        ttk.Button(actions_box, text="Replay", command=self.replay_saved_log).pack(fill=tk.X, pady=2)
+
+        # Status & Score
+        self.status_label = ttk.Label(left_panel, text="Status: Ready", wraplength=180)
+        self.status_label.pack(fill=tk.X, pady=(6, 4))
+
+        self.score_label = ttk.Label(left_panel, text="Score: 0 | Pegs: 0", wraplength=180)
+        self.score_label.pack(fill=tk.X)
+
+        # Canvas
+        max_dim = 9 * self.CELL_SIZE + 2 * self.PADDING
+        self.canvas = tk.Canvas(
+            right_panel,
+            width=max_dim,
+            height=max_dim,
+            bg="#F5EFE6",
+            highlightthickness=1,
+            highlightbackground="#C8B9A6",
+        )
+        self.canvas.pack()
+        self.canvas.bind("<Button-1>", self.on_canvas_click)
+
+        # Move / Replay Log Text Box
+        log_box = ttk.LabelFrame(right_panel, text="Move Log", padding=6)
+        log_box.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+
+        self.log_text = tk.Text(log_box, height=7, state=tk.DISABLED, font=("Consolas", 9))
+        self.log_text.pack(fill=tk.BOTH, expand=True)
+
+    def _cancel_timers(self) -> None:
+        if self.auto_job_id is not None:
+            self.root.after_cancel(self.auto_job_id)
+            self.auto_job_id = None
+        if self.replay_job_id is not None:
+            self.root.after_cancel(self.replay_job_id)
+            self.replay_job_id = None
+        self.auto_running = False
+        self.auto_paused = False
+
+    def start_new_game(self) -> None:
+        self._cancel_timers()
+        self.replay_active = False
+        self.selected_peg = None
+        self.game_recorded_for_session = False
+
+        size = self.size_var.get()
+        btype = self.type_var.get()
+        mode = self.mode_var.get()
+        rec_enabled = self.record_var.get()
+
+        if mode == "Automated":
+            self.game = AutomatedPegSolitaire(size=size, board_type=btype, record_enabled=rec_enabled)
+            self.randomize_btn.config(state=tk.DISABLED)
+            self.pause_btn.config(text="Pause Auto", state=tk.NORMAL)
+            self.auto_running = True
+            self.status_label.config(text=f"Status: Automated ({size}x{size} {btype})")
+            self._refresh_log_box([])
+            self._draw_board()
+            self._update_score_label()
+            self.auto_job_id = self.root.after(220, self._run_auto_step)
+        else:
+            self.game = ManualPegSolitaire(size=size, board_type=btype, record_enabled=rec_enabled)
+            self.randomize_btn.config(state=tk.NORMAL)
+            self.pause_btn.config(text="Pause Auto", state=tk.DISABLED)
+            self.status_label.config(text=f"Status: Manual ({size}x{size} {btype})")
+            self._refresh_log_box([])
+            self._draw_board()
+            self._update_score_label()
+
+    def randomize_current_board(self) -> None:
+        if self.replay_active or not isinstance(self.game, ManualPegSolitaire):
+            return
+        if self.game.is_game_over():
+            return
+
+        self.selected_peg = None
+        self.game.randomize_board()
+        self._refresh_log_box(self.game.move_history)
+        self._draw_board()
+        self._update_score_label()
+
+        if self.game.is_game_over():
+            self._handle_game_over()
+
+    def toggle_pause_auto(self) -> None:
+        if not isinstance(self.game, AutomatedPegSolitaire) or self.game.is_game_over():
+            return
+        if not self.auto_paused:
+            self.auto_paused = True
+            self.auto_running = False
+            if self.auto_job_id is not None:
+                self.root.after_cancel(self.auto_job_id)
+                self.auto_job_id = None
+            self.pause_btn.config(text="Resume Auto")
+            self.status_label.config(text="Status: Automated Paused")
+        else:
+            self.auto_paused = False
+            self.auto_running = True
+            self.pause_btn.config(text="Pause Auto")
+            self.status_label.config(text="Status: Automated Running")
+            self.auto_job_id = self.root.after(220, self._run_auto_step)
+
+    def _run_auto_step(self) -> None:
+        if not self.auto_running or self.auto_paused or not isinstance(self.game, AutomatedPegSolitaire):
+            return
+
+        moved = self.game.step_auto_move()
+        self._refresh_log_box(self.game.move_history)
+        self._draw_board()
+        self._update_score_label()
+
+        if moved and not self.game.is_game_over():
+            self.auto_job_id = self.root.after(180, self._run_auto_step)
+        else:
+            self.auto_running = False
+            self.pause_btn.config(state=tk.DISABLED)
+            self._handle_game_over()
+
+    def on_canvas_click(self, event: tk.Event) -> None:
+        if self.replay_active or not isinstance(self.game, ManualPegSolitaire):
+            return
+        if self.game.is_game_over():
+            return
+
+        col = (event.x - self.PADDING) // self.CELL_SIZE
+        row = (event.y - self.PADDING) // self.CELL_SIZE
+
+        if not (0 <= row < self.game.size and 0 <= col < self.game.size):
+            self.selected_peg = None
+            self._draw_board()
+            return
+
+        cell_val = self.game.board[row][col]
+        if cell_val == BasePegSolitaire.INVALID:
+            return
+
+        if self.selected_peg is None:
+            if cell_val == BasePegSolitaire.PEG:
+                self.selected_peg = (row, col)
+                self._draw_board()
+        else:
+            if (row, col) == self.selected_peg:
+                self.selected_peg = None
+                self._draw_board()
+                return
+
+            if self.game.make_move(self.selected_peg, (row, col)):
+                self.selected_peg = None
+                self._refresh_log_box(self.game.move_history)
+                self._draw_board()
+                self._update_score_label()
+
+                if self.game.is_game_over():
+                    self.randomize_btn.config(state=tk.DISABLED)
+                    self._handle_game_over()
+            elif cell_val == BasePegSolitaire.PEG:
+                self.selected_peg = (row, col)
+                self._draw_board()
+
+    def _handle_game_over(self) -> None:
+        score, won = self.game.calculate_score()
+        saved_path = None
+        if self.game.record_enabled and not self.game_recorded_for_session:
+            saved_path = self.game.save_game_log()
+            self.game_recorded_for_session = True
+
+        outcome = "YOU WIN!" if won else "Game Over"
+        log_note = f"\nSaved log: {saved_path}" if saved_path else "\nRecording disabled."
+        self.status_label.config(text=f"Status: {outcome} (Score: {score})")
+        messagebox.showinfo(outcome, f"{outcome}\nFinal Score: {score}{log_note}")
+
+    def replay_saved_log(self) -> None:
+        self._cancel_timers()
+        filepath = filedialog.askopenfilename(
+            title="Select Recorded Game Log",
+            initialdir="game_logs",
+            filetypes=[("Text Files", "*.txt"), ("All Files", "*.*")],
+        )
+        if not filepath:
+            return
+
+        try:
+            data = BasePegSolitaire.load_game_log(filepath)
+        except Exception as exc:
+            messagebox.showerror("Replay Error", f"Could not load game log:\n{exc}")
+            return
+
+        self.replay_active = True
+        self.randomize_btn.config(state=tk.DISABLED)
+        self.pause_btn.config(state=tk.DISABLED)
+        self.replay_board = [row[:] for row in data["initial_board"]]
+        self.replay_events = data["events"]
+        self.replay_index = 0
+        self.selected_peg = None
+
+        self._refresh_log_box([f"Replaying ({data['mode']}, {data['size']}x{data['size']} {data['board_type']}):"])
+        self.status_label.config(text=f"Status: Replaying ({data['mode']})")
+        self._draw_board_grid(self.replay_board)
+        self._update_score_label_from_board(self.replay_board)
+
+        self.replay_job_id = self.root.after(300, self._step_replay)
+
+    def _step_replay(self) -> None:
+        if not self.replay_active:
+            return
+
+        if self.replay_index >= len(self.replay_events):
+            self.replay_active = False
+            self.status_label.config(text="Status: Replay Finished")
+            return
+
+        event = self.replay_events[self.replay_index]
+        self.replay_index += 1
+
+        if event["type"] == "MOVE":
+            sr, sc = event["start"]
+            er, ec = event["end"]
+            mr, mc = (sr + er) // 2, (sc + ec) // 2
+            self.replay_board[sr][sc] = BasePegSolitaire.EMPTY
+            self.replay_board[mr][mc] = BasePegSolitaire.EMPTY
+            self.replay_board[er][ec] = BasePegSolitaire.PEG
+        elif event["type"] == "RANDOMIZE":
+            self.replay_board = [row[:] for row in event["board"]]
+
+        self._append_log_line(event.get("notation", ""))
+        self._draw_board_grid(self.replay_board)
+        self._update_score_label_from_board(self.replay_board)
+
+        self.replay_job_id = self.root.after(260, self._step_replay)
+
+    def _draw_board(self) -> None:
+        self._draw_board_grid(self.game.board)
+
+    def _draw_board_grid(self, grid: List[List[int]]) -> None:
+        self.canvas.delete("all")
+        size = len(grid)
+        for r in range(size):
+            for c in range(size):
+                val = grid[r][c]
+                if val == BasePegSolitaire.INVALID:
+                    continue
+
+                x0 = self.PADDING + c * self.CELL_SIZE
+                y0 = self.PADDING + r * self.CELL_SIZE
+                x1 = x0 + self.CELL_SIZE
+                y1 = y0 + self.CELL_SIZE
+
+                self.canvas.create_rectangle(x0 + 2, y0 + 2, x1 - 2, y1 - 2, fill="#E3D5C1", outline="#B5A188")
+
+                cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+                radius = self.CELL_SIZE * 0.28
+
+                if val == BasePegSolitaire.EMPTY:
+                    self.canvas.create_oval(
+                        cx - radius * 0.45,
+                        cy - radius * 0.45,
+                        cx + radius * 0.45,
+                        cy + radius * 0.45,
+                        fill="#9E8B74",
+                        outline="",
+                    )
+                elif val == BasePegSolitaire.PEG:
+                    is_sel = not self.replay_active and self.selected_peg == (r, c)
+                    fill_color = "#D9534F" if is_sel else "#2B5B84"
+                    outline_color = "#FFD700" if is_sel else "#18364F"
+                    width = 3 if is_sel else 1
+                    self.canvas.create_oval(
+                        cx - radius,
+                        cy - radius,
+                        cx + radius,
+                        cy + radius,
+                        fill=fill_color,
+                        outline=outline_color,
+                        width=width,
+                    )
+
+    def _update_score_label(self) -> None:
+        self._update_score_label_from_board(self.game.board)
+
+    def _update_score_label_from_board(self, grid: List[List[int]]) -> None:
+        size = len(grid)
+        center = size // 2
+        pegs = 0
+        score = 0
+        for r in range(size):
+            for c in range(size):
+                if grid[r][c] == BasePegSolitaire.PEG:
+                    pegs += 1
+                    if not (r == center and c == center):
+                        score -= 1
+        self.score_label.config(text=f"Score: {score} | Pegs: {pegs}")
+
+    def _refresh_log_box(self, lines: List[str]) -> None:
+        self.log_text.config(state=tk.NORMAL)
+        self.log_text.delete("1.0", tk.END)
+        for line in lines:
+            self.log_text.insert(tk.END, line + "\n")
+        self.log_text.config(state=tk.DISABLED)
+        self.log_text.see(tk.END)
+
+    def _append_log_line(self, line: str) -> None:
+        self.log_text.config(state=tk.NORMAL)
+        self.log_text.insert(tk.END, line + "\n")
+        self.log_text.config(state=tk.DISABLED)
+        self.log_text.see(tk.END)
