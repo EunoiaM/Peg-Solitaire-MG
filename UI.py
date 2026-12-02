@@ -1,460 +1,363 @@
-import os
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
-from typing import Optional, Tuple, Union
-from logic import (
-    BasePegSolitaire,
-    ManualPegSolitaire,
-    AutomatedPegSolitaire,
-    BoardType,
-    GameMode,
-)
+from tkinter import filedialog, messagebox, ttk
+from typing import List, Optional
+
+from logic import AutomatedPegSolitaire, BasePegSolitaire, Coord, ManualPegSolitaire
 
 
 class PegSolitaireUI:
-    """
-    Tkinter Graphical User Interface for Peg Solitaire (Sprint #3).
-    Supports:
-    - Board Size (7, 9), Board Type (English, European), and Game Mode (Manual, Automated)
-    - Automated solver playback with speed & pause controls
-    - Mid-game Board Randomization (Manual mode)
-    - Live chess-style Move Log panel & automatic saving (rolling cap of 10 logs)
-    - Replay mode from saved text log files
-    """
+    """Tkinter graphical interface separated from Peg Solitaire game logic."""
+
+    CELL_SIZE = 54
+    PADDING = 24
 
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Peg Solitaire - Sprint 3")
-        self.root.configure(bg="#2c3e50")
-        self.root.minsize(860, 680)
+        self.root.title("Peg Solitaire - Sprint 4")
 
-        self.game: Optional[Union[ManualPegSolitaire, AutomatedPegSolitaire]] = None
-        self.selected_peg: Optional[Tuple[int, int]] = None
+        self.size_var = tk.IntVar(value=7)
+        self.type_var = tk.StringVar(value="English")
+        self.mode_var = tk.StringVar(value="Manual")
+        self.record_var = tk.BooleanVar(value=True)
 
-        # Automation / Replay timers
-        self._after_id: Optional[str] = None
-        self.is_paused: bool = False
-        self.is_replaying: bool = False
-        self.replay_moves: list = []
+        self.game: BasePegSolitaire = ManualPegSolitaire(size=7, board_type="English", record_enabled=True)
+        self.selected_peg: Optional[Coord] = None
+        self.auto_running: bool = False
+        self.auto_paused: bool = False
+        self.auto_job_id: Optional[str] = None
+        self.game_recorded_for_session: bool = False
+
+        # Replay state
+        self.replay_active: bool = False
+        self.replay_board: List[List[int]] = []
+        self.replay_events: List[dict] = []
         self.replay_index: int = 0
+        self.replay_job_id: Optional[str] = None
 
-        # Color Palette
-        self.COLOR_BG = "#2c3e50"
-        self.COLOR_PANEL = "#34495e"
-        self.COLOR_BOARD = "#d6a267"
-        self.COLOR_HOLE = "#7f5539"
-        self.COLOR_PEG = "#e74c3c"
-        self.COLOR_PEG_BORDER = "#c0392b"
-        self.COLOR_SELECT = "#f1c40f"
-        self.COLOR_HIGHLIGHT = "#2ecc71"
+        self._build_ui()
+        self.start_new_game()
 
-        self._setup_widgets()
+    def _build_ui(self) -> None:
+        main_frame = ttk.Frame(self.root, padding=12)
+        main_frame.pack(fill=tk.BOTH, expand=True)
 
-    def _setup_widgets(self):
-        # Header Title
-        title_label = tk.Label(
-            self.root,
-            text="PEG SOLITAIRE",
-            font=("Helvetica", 22, "bold"),
-            fg="#ecf0f1",
-            bg=self.COLOR_BG,
-        )
-        title_label.pack(pady=(12, 4))
+        left_panel = ttk.Frame(main_frame)
+        left_panel.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 12))
 
-        # Top Configuration Bar
-        config_frame = tk.Frame(self.root, bg=self.COLOR_PANEL, padx=14, pady=8, relief=tk.RAISED, bd=2)
-        config_frame.pack(pady=6, padx=15, fill=tk.X)
+        right_panel = ttk.Frame(main_frame)
+        right_panel.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
 
         # Board Size
-        tk.Label(config_frame, text="Size:", font=("Helvetica", 10, "bold"), fg="#ecf0f1", bg=self.COLOR_PANEL).grid(row=0, column=0, padx=4)
-        self.size_var = tk.IntVar(value=7)
-        ttk.Combobox(config_frame, textvariable=self.size_var, values=[7, 9], state="readonly", width=4).grid(row=0, column=1, padx=4)
+        size_box = ttk.LabelFrame(left_panel, text="Board Size", padding=8)
+        size_box.pack(fill=tk.X, pady=(0, 8))
+        for sz in (7, 9):
+            ttk.Radiobutton(size_box, text=f"{sz} x {sz}", variable=self.size_var, value=sz).pack(anchor=tk.W)
 
         # Board Type
-        tk.Label(config_frame, text="Style:", font=("Helvetica", 10, "bold"), fg="#ecf0f1", bg=self.COLOR_PANEL).grid(row=0, column=2, padx=4)
-        self.type_var = tk.StringVar(value=BoardType.ENGLISH)
-        ttk.Combobox(config_frame, textvariable=self.type_var, values=[BoardType.ENGLISH, BoardType.EUROPEAN], state="readonly", width=9).grid(row=0, column=3, padx=4)
+        type_box = ttk.LabelFrame(left_panel, text="Board Type", padding=8)
+        type_box.pack(fill=tk.X, pady=(0, 8))
+        for btype in ("English", "European"):
+            ttk.Radiobutton(type_box, text=btype, variable=self.type_var, value=btype).pack(anchor=tk.W)
 
-        # Game Mode (Manual vs Automated)
-        tk.Label(config_frame, text="Mode:", font=("Helvetica", 10, "bold"), fg="#ecf0f1", bg=self.COLOR_PANEL).grid(row=0, column=4, padx=4)
-        self.mode_var = tk.StringVar(value=GameMode.MANUAL)
-        ttk.Combobox(config_frame, textvariable=self.mode_var, values=[GameMode.MANUAL, GameMode.AUTOMATED], state="readonly", width=10).grid(row=0, column=5, padx=4)
+        # Game Mode
+        mode_box = ttk.LabelFrame(left_panel, text="Game Mode", padding=8)
+        mode_box.pack(fill=tk.X, pady=(0, 8))
+        for mode in ("Manual", "Automated"):
+            ttk.Radiobutton(mode_box, text=mode, variable=self.mode_var, value=mode).pack(anchor=tk.W)
 
-        # Start Game Button
-        tk.Button(
-            config_frame,
-            text="New Game",
-            command=self.start_new_game,
-            font=("Helvetica", 10, "bold"),
-            bg="#27ae60",
-            fg="white",
-            activebackground="#219150",
-            activeforeground="white",
-            bd=0,
-            padx=12,
-            pady=4,
-            cursor="hand2",
-        ).grid(row=0, column=6, padx=8)
+        # Record Toggle & Action Buttons
+        actions_box = ttk.LabelFrame(left_panel, text="Controls", padding=8)
+        actions_box.pack(fill=tk.X, pady=(0, 8))
 
-        # Randomize Button (Manual Mode)
-        self.randomize_btn = tk.Button(
-            config_frame,
-            text="Randomize",
-            command=self.randomize_current_board,
-            font=("Helvetica", 10, "bold"),
-            bg="#e67e22",
-            fg="white",
-            activebackground="#d35400",
-            activeforeground="white",
-            bd=0,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            state=tk.DISABLED,
-        )
-        self.randomize_btn.grid(row=0, column=7, padx=4)
+        ttk.Checkbutton(actions_box, text="Record game", variable=self.record_var).pack(anchor=tk.W, pady=(0, 6))
+        ttk.Button(actions_box, text="New Game", command=self.start_new_game).pack(fill=tk.X, pady=2)
 
-        # Pause/Resume Button (Automated / Replay Mode)
-        self.pause_btn = tk.Button(
-            config_frame,
-            text="Pause",
-            command=self.toggle_pause,
-            font=("Helvetica", 10, "bold"),
-            bg="#3498db",
-            fg="white",
-            activebackground="#2980b9",
-            activeforeground="white",
-            bd=0,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-            state=tk.DISABLED,
-        )
-        self.pause_btn.grid(row=0, column=8, padx=4)
+        self.randomize_btn = ttk.Button(actions_box, text="Randomize", command=self.randomize_current_board)
+        self.randomize_btn.pack(fill=tk.X, pady=2)
 
-        # Replay Log Button
-        tk.Button(
-            config_frame,
-            text="Replay Log",
-            command=self.load_and_replay_log,
-            font=("Helvetica", 10, "bold"),
-            bg="#9b59b6",
-            fg="white",
-            activebackground="#8e44ad",
-            activeforeground="white",
-            bd=0,
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        ).grid(row=0, column=9, padx=4)
+        self.pause_btn = ttk.Button(actions_box, text="Pause Auto", command=self.toggle_pause_auto, state=tk.DISABLED)
+        self.pause_btn.pack(fill=tk.X, pady=2)
 
-        # Status Label
-        self.status_label = tk.Label(
-            self.root,
-            text="Choose Size, Style, and Mode, then click 'New Game'",
-            font=("Helvetica", 11, "italic"),
-            fg="#bdc3c7",
-            bg=self.COLOR_BG,
-        )
-        self.status_label.pack(pady=4)
+        ttk.Button(actions_box, text="Replay", command=self.replay_saved_log).pack(fill=tk.X, pady=2)
 
-        # Main Content Split: Left = Board Canvas, Right = Chess-style Move Log
-        content_frame = tk.Frame(self.root, bg=self.COLOR_BG)
-        content_frame.pack(pady=6, padx=15, fill=tk.BOTH, expand=True)
+        # Status & Score
+        self.status_label = ttk.Label(left_panel, text="Status: Ready", wraplength=180)
+        self.status_label.pack(fill=tk.X, pady=(6, 4))
 
-        self.canvas = tk.Canvas(content_frame, width=480, height=480, bg=self.COLOR_BG, highlightthickness=0)
-        self.canvas.pack(side=tk.LEFT, padx=(0, 15), expand=True)
-        self.canvas.bind("<Button-1>", self._on_canvas_click)
+        self.score_label = ttk.Label(left_panel, text="Score: 0 | Pegs: 0", wraplength=180)
+        self.score_label.pack(fill=tk.X)
 
-        # Right Side: Move Log Panel
-        log_frame = tk.Frame(content_frame, bg=self.COLOR_PANEL, padx=10, pady=10, relief=tk.SUNKEN, bd=2, width=290)
-        log_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=False)
-        log_frame.pack_propagate(False)
+        # Canvas
+        max_dim = 9 * self.CELL_SIZE + 2 * self.PADDING
+        self.canvas = tk.Canvas(right_panel, width=max_dim, height=max_dim, bg="#F5EFE6", highlightthickness=1, highlightbackground="#C8B9A6")
+        self.canvas.pack()
+        self.canvas.bind("<Button-1>", self.on_canvas_click)
 
-        tk.Label(
-            log_frame,
-            text="GAME MOVE LOG (Chess Notation)",
-            font=("Helvetica", 10, "bold"),
-            fg="#f1c40f",
-            bg=self.COLOR_PANEL,
-        ).pack(anchor=tk.W, pady=(0, 6))
+        # Move / Replay Log
+        log_box = ttk.LabelFrame(right_panel, text="Move Log", padding=6)
+        log_box.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
 
-        log_scroll = tk.Scrollbar(log_frame)
-        log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.log_text = tk.Text(log_box, height=7, state=tk.DISABLED, font=("Consolas", 9))
+        self.log_text.pack(fill=tk.BOTH, expand=True)
 
-        self.log_listbox = tk.Listbox(
-            log_frame,
-            yscrollcommand=log_scroll.set,
-            bg="#1e2b37",
-            fg="#ecf0f1",
-            font=("Consolas", 9),
-            selectbackground="#2980b9",
-            borderwidth=0,
-            highlightthickness=0,
-        )
-        self.log_listbox.pack(fill=tk.BOTH, expand=True)
-        log_scroll.config(command=self.log_listbox.yview)
+    def _cancel_timers(self) -> None:
+        if self.auto_job_id is not None:
+            self.root.after_cancel(self.auto_job_id)
+            self.auto_job_id = None
+        if self.replay_job_id is not None:
+            self.root.after_cancel(self.replay_job_id)
+            self.replay_job_id = None
+        self.auto_running = False
+        self.auto_paused = False
 
-        self.log_info_label = tk.Label(
-            log_frame,
-            text="Logs auto-save to ./game_logs (max 10)",
-            font=("Helvetica", 8),
-            fg="#95a5a6",
-            bg=self.COLOR_PANEL,
-        )
-        self.log_info_label.pack(anchor=tk.W, pady=(6, 0))
-
-    def _cancel_scheduled_task(self):
-        if self._after_id is not None:
-            self.root.after_cancel(self._after_id)
-            self._after_id = None
-
-    def _refresh_log_display(self):
-        self.log_listbox.delete(0, tk.END)
-        if self.game:
-            for entry in self.game.move_history:
-                self.log_listbox.insert(tk.END, entry)
-            self.log_listbox.yview(tk.END)
-
-    def start_new_game(self):
-        self._cancel_scheduled_task()
-        self.is_paused = False
-        self.is_replaying = False
+    def start_new_game(self) -> None:
+        self._cancel_timers()
+        self.replay_active = False
         self.selected_peg = None
-        self.pause_btn.config(text="Pause")
+        self.game_recorded_for_session = False
 
         size = self.size_var.get()
-        board_type = self.type_var.get()
+        btype = self.type_var.get()
         mode = self.mode_var.get()
+        rec_enabled = self.record_var.get()
 
-        if mode == GameMode.AUTOMATED:
-            self.game = AutomatedPegSolitaire(size=size, board_type=board_type)
+        if mode == "Automated":
+            self.game = AutomatedPegSolitaire(size=size, board_type=btype, record_enabled=rec_enabled)
             self.randomize_btn.config(state=tk.DISABLED)
-            self.pause_btn.config(state=tk.NORMAL)
-            self.status_label.config(text="Automated game running...", fg="#3498db")
-            self._refresh_log_display()
-            self.draw_board()
-            self._after_id = self.root.after(450, self._run_automated_step)
+            self.pause_btn.config(text="Pause Auto", state=tk.NORMAL)
+            self.auto_running = True
+            self.status_label.config(text=f"Status: Automated ({size}x{size} {btype})")
+            self._refresh_log_box([])
+            self._draw_board()
+            self._update_score_label()
+            self.auto_job_id = self.root.after(220, self._run_auto_step)
         else:
-            self.game = ManualPegSolitaire(size=size, board_type=board_type)
+            self.game = ManualPegSolitaire(size=size, board_type=btype, record_enabled=rec_enabled)
             self.randomize_btn.config(state=tk.NORMAL)
-            self.pause_btn.config(state=tk.DISABLED)
-            self.status_label.config(text="Manual game active. Click a peg to select.", fg="#ecf0f1")
-            self._refresh_log_display()
-            self.draw_board()
+            self.pause_btn.config(text="Pause Auto", state=tk.DISABLED)
+            self.status_label.config(text=f"Status: Manual ({size}x{size} {btype})")
+            self._refresh_log_box([])
+            self._draw_board()
+            self._update_score_label()
 
-    def randomize_current_board(self):
-        if isinstance(self.game, ManualPegSolitaire) and not self.is_replaying:
-            self.game.randomize_board()
+    def randomize_current_board(self) -> None:
+        if self.replay_active or not isinstance(self.game, ManualPegSolitaire):
+            return
+        if self.game.is_game_over():
+            return
+
+        self.selected_peg = None
+        self.game.randomize_board()
+        self._refresh_log_box(self.game.move_history)
+        self._draw_board()
+        self._update_score_label()
+
+        if self.game.is_game_over():
+            self._handle_game_over()
+
+    def toggle_pause_auto(self) -> None:
+        if not isinstance(self.game, AutomatedPegSolitaire) or self.game.is_game_over():
+            return
+        if not self.auto_paused:
+            self.auto_paused = True
+            self.auto_running = False
+            if self.auto_job_id is not None:
+                self.root.after_cancel(self.auto_job_id)
+                self.auto_job_id = None
+            self.pause_btn.config(text="Resume Auto")
+            self.status_label.config(text="Status: Automated Paused")
+        else:
+            self.auto_paused = False
+            self.auto_running = True
+            self.pause_btn.config(text="Pause Auto")
+            self.status_label.config(text="Status: Automated Running")
+            self.auto_job_id = self.root.after(220, self._run_auto_step)
+
+    def _run_auto_step(self) -> None:
+        if not self.auto_running or self.auto_paused or not isinstance(self.game, AutomatedPegSolitaire):
+            return
+
+        moved = self.game.step_auto_move()
+        self._refresh_log_box(self.game.move_history)
+        self._draw_board()
+        self._update_score_label()
+
+        if moved and not self.game.is_game_over():
+            self.auto_job_id = self.root.after(180, self._run_auto_step)
+        else:
+            self.auto_running = False
+            self.pause_btn.config(state=tk.DISABLED)
+            self._handle_game_over()
+
+    def on_canvas_click(self, event: tk.Event) -> None:
+        if self.replay_active or not isinstance(self.game, ManualPegSolitaire):
+            return
+        if self.game.is_game_over():
+            return
+
+        col = (event.x - self.PADDING) // self.CELL_SIZE
+        row = (event.y - self.PADDING) // self.CELL_SIZE
+
+        if not (0 <= row < self.game.size and 0 <= col < self.game.size):
             self.selected_peg = None
-            self._refresh_log_display()
-            self.draw_board()
-            self.status_label.config(text="Board randomized! Make your move.", fg="#e67e22")
-            self._check_game_over()
-
-    def toggle_pause(self):
-        if not self.game:
-            return
-        self.is_paused = not self.is_paused
-        if self.is_paused:
-            self._cancel_scheduled_task()
-            self.pause_btn.config(text="Resume")
-            self.status_label.config(text="Paused.", fg="#f1c40f")
-        else:
-            self.pause_btn.config(text="Pause")
-            if self.is_replaying:
-                self.status_label.config(text="Replaying recorded game...", fg="#9b59b6")
-                self._after_id = self.root.after(550, self._run_replay_step)
-            elif isinstance(self.game, AutomatedPegSolitaire):
-                self.status_label.config(text="Automated game running...", fg="#3498db")
-                self._after_id = self.root.after(450, self._run_automated_step)
-
-    def _run_automated_step(self):
-        if not isinstance(self.game, AutomatedPegSolitaire) or self.is_paused or self.is_replaying:
+            self._draw_board()
             return
 
-        move = self.game.step_automated_move()
-        self._refresh_log_display()
-        self.draw_board()
+        cell_val = self.game.board[row][col]
+        if cell_val == BasePegSolitaire.INVALID:
+            return
 
-        if move is not None and self.game.has_any_valid_moves():
-            self._after_id = self.root.after(400, self._run_automated_step)
+        if self.selected_peg is None:
+            if cell_val == BasePegSolitaire.PEG:
+                self.selected_peg = (row, col)
+                self._draw_board()
         else:
-            self.pause_btn.config(state=tk.DISABLED)
-            self._check_game_over()
+            if (row, col) == self.selected_peg:
+                self.selected_peg = None
+                self._draw_board()
+                return
 
-    def load_and_replay_log(self):
-        os.makedirs("game_logs", exist_ok=True)
+            if self.game.make_move(self.selected_peg, (row, col)):
+                self.selected_peg = None
+                self._refresh_log_box(self.game.move_history)
+                self._draw_board()
+                self._update_score_label()
+
+                if self.game.is_game_over():
+                    self.randomize_btn.config(state=tk.DISABLED)
+                    self._handle_game_over()
+            elif cell_val == BasePegSolitaire.PEG:
+                self.selected_peg = (row, col)
+                self._draw_board()
+
+    def _handle_game_over(self) -> None:
+        score, won = self.game.calculate_score()
+        saved_path = None
+        if self.game.record_enabled and not self.game_recorded_for_session:
+            saved_path = self.game.save_game_log()
+            self.game_recorded_for_session = True
+
+        outcome = "YOU WIN!" if won else "Game Over"
+        log_note = f"\nSaved log: {saved_path}" if saved_path else "\nRecording disabled."
+        self.status_label.config(text=f"Status: {outcome} (Score: {score})")
+        messagebox.showinfo(outcome, f"{outcome}\nFinal Score: {score}{log_note}")
+
+    def replay_saved_log(self) -> None:
+        self._cancel_timers()
         filepath = filedialog.askopenfilename(
+            title="Select Recorded Game Log",
             initialdir="game_logs",
-            title="Select Recorded Peg Solitaire Log",
-            filetypes=(("Text Logs", "*.txt"), ("All Files", "*.*")),
+            filetypes=[("Text Files", "*.txt"), ("All Files", "*.*")],
         )
         if not filepath:
             return
 
         try:
-            data = BasePegSolitaire.parse_game_log(filepath)
+            data = BasePegSolitaire.load_game_log(filepath)
         except Exception as exc:
-            messagebox.showerror("Replay Error", f"Could not parse log file:\n{exc}")
+            messagebox.showerror("Replay Error", f"Could not load game log:\n{exc}")
             return
 
-        self._cancel_scheduled_task()
-        self.is_paused = False
-        self.is_replaying = True
-        self.selected_peg = None
-        self.pause_btn.config(text="Pause", state=tk.NORMAL)
+        self.replay_active = True
         self.randomize_btn.config(state=tk.DISABLED)
-
-        self.game = BasePegSolitaire(size=data["size"], board_type=data["board_type"])
-        if data["initial_grid"]:
-            self.game.grid = [row[:] for row in data["initial_grid"]]
-            self.game.initial_grid_snapshot = [row[:] for row in data["initial_grid"]]
-
-        self.replay_moves = data["moves"]
+        self.pause_btn.config(state=tk.DISABLED)
+        self.replay_board = [row[:] for row in data["initial_board"]]
+        self.replay_events = data["events"]
         self.replay_index = 0
-        self._refresh_log_display()
-        self.draw_board()
-        self.status_label.config(text=f"Replaying log ({len(self.replay_moves)} moves)...", fg="#9b59b6")
-        self._after_id = self.root.after(600, self._run_replay_step)
+        self.selected_peg = None
 
-    def _run_replay_step(self):
-        if not self.is_replaying or self.is_paused or not self.game:
+        self._refresh_log_box([f"Replaying ({data['mode']}, {data['size']}x{data['size']} {data['board_type']}):"])
+        self.status_label.config(text=f"Status: Replaying ({data['mode']})")
+        self._draw_board_grid(self.replay_board)
+        self._update_score_label_from_board(self.replay_board)
+
+        self.replay_job_id = self.root.after(300, self._step_replay)
+
+    def _step_replay(self) -> None:
+        if not self.replay_active:
             return
 
-        if self.replay_index < len(self.replay_moves):
-            start_pos, end_pos, _ = self.replay_moves[self.replay_index]
-            self.game.make_move(start_pos, end_pos)
-            self.replay_index += 1
-            self._refresh_log_display()
-            self.draw_board()
-            self._after_id = self.root.after(550, self._run_replay_step)
-        else:
-            self.is_replaying = False
-            self.pause_btn.config(state=tk.DISABLED)
-            score, pegs_left, _ = self.game.calculate_score()
-            self.status_label.config(text=f"Replay finished. Pegs left: {pegs_left} | Score: {score}", fg="#2ecc71")
+        if self.replay_index >= len(self.replay_events):
+            self.replay_active = False
+            self.status_label.config(text="Status: Replay Finished")
+            return
 
-    def draw_board(self):
+        event = self.replay_events[self.replay_index]
+        self.replay_index += 1
+
+        if event["type"] == "MOVE":
+            sr, sc = event["start"]
+            er, ec = event["end"]
+            mr, mc = (sr + er) // 2, (sc + ec) // 2
+            self.replay_board[sr][sc] = BasePegSolitaire.EMPTY
+            self.replay_board[mr][mc] = BasePegSolitaire.EMPTY
+            self.replay_board[er][ec] = BasePegSolitaire.PEG
+        elif event["type"] == "RANDOMIZE":
+            self.replay_board = [row[:] for row in event["board"]]
+
+        self._append_log_line(event.get("notation", ""))
+        self._draw_board_grid(self.replay_board)
+        self._update_score_label_from_board(self.replay_board)
+
+        self.replay_job_id = self.root.after(260, self._step_replay)
+
+    def _draw_board(self) -> None:
+        self._draw_board_grid(self.game.board)
+
+    def _draw_board_grid(self, grid: List[List[int]]) -> None:
         self.canvas.delete("all")
-        if not self.game:
-            return
-
-        size = self.game.size
-        canvas_width = self.canvas.winfo_reqwidth()
-        padding = 32
-        cell_size = (canvas_width - 2 * padding) / size
-
-        # Wooden board circle
-        self.canvas.create_oval(
-            padding / 2,
-            padding / 2,
-            canvas_width - padding / 2,
-            canvas_width - padding / 2,
-            fill=self.COLOR_BOARD,
-            outline="#a06c3f",
-            width=4,
-        )
-
-        # Chess-like coordinate labels around board edge
-        for i in range(size):
-            col_char = chr(ord('a') + i)
-            row_num = str(size - i)
-            cx = padding + (i + 0.5) * cell_size
-            cy = padding + (i + 0.5) * cell_size
-            self.canvas.create_text(cx, padding * 0.35, text=col_char, fill="#ecf0f1", font=("Helvetica", 9, "bold"))
-            self.canvas.create_text(padding * 0.35, cy, text=row_num, fill="#ecf0f1", font=("Helvetica", 9, "bold"))
-
-        valid_destinations = []
-        if self.selected_peg and isinstance(self.game, ManualPegSolitaire) and not self.is_replaying:
-            valid_destinations = self.game.get_valid_moves(self.selected_peg)
-
+        size = len(grid)
         for r in range(size):
             for c in range(size):
-                cell_val = self.game.grid[r][c]
-                if cell_val == -1:
+                val = grid[r][c]
+                if val == BasePegSolitaire.INVALID:
                     continue
 
-                x1 = padding + c * cell_size + cell_size * 0.1
-                y1 = padding + r * cell_size + cell_size * 0.1
-                x2 = padding + (c + 1) * cell_size - cell_size * 0.1
-                y2 = padding + (r + 1) * cell_size - cell_size * 0.1
+                x0 = self.PADDING + c * self.CELL_SIZE
+                y0 = self.PADDING + r * self.CELL_SIZE
+                x1 = x0 + self.CELL_SIZE
+                y1 = y0 + self.CELL_SIZE
 
-                self.canvas.create_oval(x1, y1, x2, y2, fill=self.COLOR_HOLE, outline="#5c3d26", width=2)
+                self.canvas.create_rectangle(x0 + 2, y0 + 2, x1 - 2, y1 - 2, fill="#E3D5C1", outline="#B5A188")
 
-                if (r, c) in valid_destinations:
-                    self.canvas.create_oval(
-                        x1 + 4, y1 + 4, x2 - 4, y2 - 4,
-                        fill=self.COLOR_HIGHLIGHT, outline="white", width=2
-                    )
+                cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+                radius = self.CELL_SIZE * 0.28
 
-                if cell_val == 1:
-                    px1, py1 = x1 + 3, y1 + 3
-                    px2, py2 = x2 - 3, y2 - 3
+                if val == BasePegSolitaire.EMPTY:
+                    self.canvas.create_oval(cx - radius * 0.45, cy - radius * 0.45, cx + radius * 0.45, cy + radius * 0.45, fill="#9E8B74", outline="")
+                elif val == BasePegSolitaire.PEG:
+                    is_sel = not self.replay_active and self.selected_peg == (r, c)
+                    fill_color = "#D9534F" if is_sel else "#2B5B84"
+                    outline_color = "#FFD700" if is_sel else "#18364F"
+                    width = 3 if is_sel else 1
+                    self.canvas.create_oval(cx - radius, cy - radius, cx + radius, cy + radius, fill=fill_color, outline=outline_color, width=width)
 
-                    fill_color = self.COLOR_PEG
-                    border_color = self.COLOR_PEG_BORDER
+    def _update_score_label(self) -> None:
+        self._update_score_label_from_board(self.game.board)
 
-                    if self.selected_peg == (r, c):
-                        fill_color = self.COLOR_SELECT
-                        border_color = "#f39c12"
+    def _update_score_label_from_board(self, grid: List[List[int]]) -> None:
+        size = len(grid)
+        center = size // 2
+        pegs = 0
+        score = 0
+        for r in range(size):
+            for c in range(size):
+                if grid[r][c] == BasePegSolitaire.PEG:
+                    pegs += 1
+                    if not (r == center and c == center):
+                        score -= 1
+        self.score_label.config(text=f"Score: {score} | Pegs: {pegs}")
 
-                    self.canvas.create_oval(px1, py1, px2, py2, fill=fill_color, outline=border_color, width=3)
+    def _refresh_log_box(self, lines: List[str]) -> None:
+        self.log_text.config(state=tk.NORMAL)
+        self.log_text.delete("1.0", tk.END)
+        for line in lines:
+            self.log_text.insert(tk.END, line + "\n")
+        self.log_text.config(state=tk.DISABLED)
+        self.log_text.see(tk.END)
 
-    def _on_canvas_click(self, event):
-        # Only allow clicks during active Manual games
-        if not isinstance(self.game, ManualPegSolitaire) or self.is_replaying:
-            return
-
-        size = self.game.size
-        canvas_width = self.canvas.winfo_reqwidth()
-        padding = 32
-        cell_size = (canvas_width - 2 * padding) / size
-
-        col = int((event.x - padding) // cell_size)
-        row = int((event.y - padding) // cell_size)
-
-        if not (0 <= row < size and 0 <= col < size):
-            return
-
-        if self.game.grid[row][col] == 1:
-            self.selected_peg = None if self.selected_peg == (row, col) else (row, col)
-            self.draw_board()
-
-        elif self.selected_peg is not None and self.game.grid[row][col] == 0:
-            if self.game.make_move(self.selected_peg, (row, col)):
-                self.selected_peg = None
-                self._refresh_log_display()
-                self.draw_board()
-                self._check_game_over()
-            else:
-                self.selected_peg = None
-                self.draw_board()
-
-    def _check_game_over(self):
-        if not self.game:
-            return
-
-        if not self.game.has_any_valid_moves():
-            self.randomize_btn.config(state=tk.DISABLED)
-            self.pause_btn.config(state=tk.DISABLED)
-            score, pegs_left, won = self.game.calculate_score()
-
-            # Automatically save game log (up to 10 most recent logs kept)
-            saved_path = self.game.save_game_log(log_dir="game_logs", max_logs=10)
-            self.log_info_label.config(text=f"Saved: {os.path.basename(saved_path)}")
-
-            if won:
-                title = "Perfect Victory!"
-                msg = f"Congratulations! 0 points (1 peg in center)!\n\nLog saved to:\n{saved_path}"
-            else:
-                title = "Game Over"
-                msg = (
-                    f"No more valid moves ({self.game.mode} Mode)!\n\n"
-                    f"Pegs Remaining: {pegs_left}\n"
-                    f"Final Score: {score} points\n\n"
-                    f"Log saved to:\n{saved_path}"
-                )
-
-            self.status_label.config(text=f"Game Over ({self.game.mode}). Score: {score}", fg="#e74c3c")
-            messagebox.showinfo(title, msg)
+    def _append_log_line(self, line: str) -> None:
+        self.log_text.config(state=tk.NORMAL)
+        self.log_text.insert(tk.END, line + "\n")
+        self.log_text.config(state=tk.DISABLED)
+        self.log_text.see(tk.END)
